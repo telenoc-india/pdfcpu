@@ -17,6 +17,8 @@
 package api
 
 import (
+	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 
 	"github.com/pdfcpu/pdfcpu/pkg/log"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
+
 	"github.com/pkg/errors"
 )
 
@@ -146,6 +149,42 @@ func AddAttachmentsFile(inFile, outFile string, files []string, coll bool, conf 
 	}()
 
 	return AddAttachments(f1, f2, files, coll, conf)
+}
+
+// AddAttachmentsMap embeds attachments (name->data) into a PDF read from rs and writes the result to w.
+// Works entirely in memory — no filesystem usage.
+// Equivalent to AddAttachmentsFile() but operates on in-memory byte slices.
+func AddAttachmentsMap(rs io.ReadSeeker, w io.Writer, attachments map[string][]byte, coll bool, conf *model.Configuration) error {
+	if rs == nil || w == nil {
+		return fmt.Errorf("pdfcpu: AddAttachmentsMap: missing reader or writer")
+	}
+	if len(attachments) == 0 {
+		return fmt.Errorf("pdfcpu: AddAttachmentsMap: no attachments provided")
+	}
+
+	// Initialize configuration if nil
+	if conf == nil {
+		conf = model.NewDefaultConfiguration()
+	}
+	conf.Cmd = model.ADDATTACHMENTS
+
+	// Read and validate source PDF
+	ctx, err := ReadValidateAndOptimize(rs, conf)
+	if err != nil {
+		return fmt.Errorf("pdfcpu: failed to read PDF: %w", err)
+	}
+
+	// Add each attachment from the map
+	for name, data := range attachments {
+		fs := bytes.NewReader(data)
+		a := model.Attachment{Reader: fs, ID: name}
+		if err := ctx.AddAttachment(a, coll); err != nil {
+			return fmt.Errorf("pdfcpu: failed to add attachment %q: %w", name, err)
+		}
+	}
+
+	// Write updated PDF to output
+	return Write(ctx, w, conf)
 }
 
 // RemoveAttachments deletes embedded files from a PDF context read from rs and writes the result to w.
